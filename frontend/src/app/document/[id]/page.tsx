@@ -778,7 +778,11 @@ export default function DocumentPage() {
         {/* Comments Sidebar */}
         {showComments && collaboration && (
           <CommentsSidebar
+            key={docId}
             ydoc={collaboration.ydoc}
+            provider={collaboration.provider}
+            persistence={collaboration.persistence}
+            syncStatus={syncStatus}
             editor={editor}
             onClose={() => setShowComments(false)}
             currentUserId={userId}
