@@ -1,8 +1,18 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import * as Y from 'yjs';
-import { X, MessageSquare, Trash2, CheckCircle, User, Clock, MessageCircle } from 'lucide-react';
+import {
+  X,
+  MessageSquare,
+  Trash2,
+  CheckCircle,
+  Clock,
+  MessageCircle,
+  Loader2,
+  AlertCircle,
+  RefreshCw,
+} from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { Editor } from '@tiptap/react';
 
@@ -21,9 +31,20 @@ interface CommentsSidebarProps {
   editor: Editor | null;
   onClose: () => void;
   currentUserId: string;
+  isSynced: boolean;
+  syncStatus: 'connecting' | 'connected' | 'disconnected';
+  onRetry: () => void;
 }
 
-export const CommentsSidebar = ({ ydoc, editor, onClose, currentUserId }: CommentsSidebarProps) => {
+export const CommentsSidebar = ({
+  ydoc,
+  editor,
+  onClose,
+  currentUserId,
+  isSynced,
+  syncStatus,
+  onRetry,
+}: CommentsSidebarProps) => {
   const [comments, setComments] = useState<Comment[]>([]);
   const commentsMap = ydoc.getMap<Comment>('comments');
 
@@ -81,6 +102,9 @@ export const CommentsSidebar = ({ ydoc, editor, onClose, currentUserId }: Commen
 
   const activeComments = comments.filter(c => !c.resolved);
   const resolvedComments = comments.filter(c => c.resolved);
+  const hasComments = comments.length > 0;
+  const isLoading = !isSynced && syncStatus !== 'disconnected';
+  const hasError = !isSynced && syncStatus === 'disconnected';
 
   return (
     <div className="w-80 border-l border-slate-200 bg-slate-50/30 flex flex-col h-full shadow-2xl animate-fade-in z-30">
@@ -101,7 +125,32 @@ export const CommentsSidebar = ({ ydoc, editor, onClose, currentUserId }: Commen
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
-        {activeComments.length === 0 && resolvedComments.length === 0 ? (
+        {!hasComments && hasError ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center px-6">
+            <div className="w-16 h-16 rounded-2xl bg-rose-50 border border-rose-100 shadow-sm flex items-center justify-center mb-4 text-rose-500">
+              <AlertCircle className="w-8 h-8" />
+            </div>
+            <h3 className="text-slate-900 font-bold mb-1">Comments are unavailable</h3>
+            <p className="text-slate-500 text-xs leading-relaxed font-medium mb-4">
+              Reconnect to sync comments across devices.
+            </p>
+            <button
+              onClick={onRetry}
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry connection
+            </button>
+          </div>
+        ) : !hasComments && isLoading ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center px-6">
+            <Loader2 className="w-8 h-8 animate-spin text-indigo-500 mb-4" />
+            <h3 className="text-slate-900 font-bold mb-1">Loading comments</h3>
+            <p className="text-slate-500 text-xs leading-relaxed font-medium">
+              Syncing comments across devices...
+            </p>
+          </div>
+        ) : !hasComments ? (
           <div className="flex flex-col items-center justify-center py-20 text-center px-6">
             <div className="w-16 h-16 rounded-2xl bg-white border border-slate-100 shadow-sm flex items-center justify-center mb-4 text-slate-300">
               <MessageSquare className="w-8 h-8" />
@@ -149,9 +198,27 @@ export const CommentsSidebar = ({ ydoc, editor, onClose, currentUserId }: Commen
       </div>
 
       <div className="p-4 border-t border-white bg-white/50">
-        <p className="text-[9px] text-slate-400 font-bold uppercase tracking-[0.2em] text-center leading-normal">
-          Comments auto-sync across devices
-        </p>
+        <div className="flex items-center justify-center gap-2">
+          {isSynced ? (
+            <CheckCircle className="w-3 h-3 text-emerald-500" />
+          ) : syncStatus === 'disconnected' ? (
+            <AlertCircle className="w-3 h-3 text-rose-500" />
+          ) : (
+            <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
+          )}
+          <p className="text-[9px] text-slate-400 font-bold uppercase tracking-[0.2em] text-center leading-normal">
+            {isSynced ? 'Comments synced' : syncStatus === 'disconnected' ? 'Comments offline' : 'Syncing comments'}
+          </p>
+          {syncStatus === 'disconnected' && hasComments && (
+            <button
+              onClick={onRetry}
+              className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-indigo-600 hover:text-indigo-800"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Retry
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
