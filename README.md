@@ -177,8 +177,11 @@ pip install -r requirements.txt -r requirements-dev.txt
 pytest                              # all tests
 pytest tests/test_auth.py           # authentication only
 pytest tests/test_docx_export.py    # DOCX export only
+pytest tests/test_documents.py      # document API validation and access
 ```
 The test suite uses an isolated in-memory SQLite database via dependency overrides and does not require a live PostgreSQL/Neon connection.
+
+The document API tests create only the tables they need in SQLite and use made-up users and documents. They do not cover revision history. Tests marked `xfail` record a known bug: the share and share-link routes do not validate field types.
 
 The DOCX export tests also need no AWS credentials or AI provider: S3 is disabled or stubbed, and generated files stay in memory, so there are no temporary files to clean up.
 
