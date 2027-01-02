@@ -1,13 +1,57 @@
+import asyncio
+import logging
+
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from app.core.config import settings
 from app.core.deps import get_current_user
 from app.models.models import User
+from app.schemas.ai import AIErrorResponse
 
 router = APIRouter(prefix="/ai", tags=["AI Commands"])
 
 DEFAULT_GROQ_MODEL = "llama3-8b-8192"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+AI_PROVIDER_TIMEOUT_SECONDS = 30
+
+logger = logging.getLogger(__name__)
+
+
+class ProviderResponseError(Exception):
+    def __init__(self, status_code: int):
+        super().__init__()
+        self.status_code = status_code
+
+
+def _is_timeout_error(error: Exception) -> bool:
+    return isinstance(error, (httpx.TimeoutException, TimeoutError)) or type(error).__name__ in {
+        "DeadlineExceeded",
+        "Timeout",
+    }
+
+
+def _provider_http_exception(provider: str, error: Exception) -> HTTPException:
+    status_code = (
+        status.HTTP_504_GATEWAY_TIMEOUT
+        if _is_timeout_error(error)
+        else status.HTTP_502_BAD_GATEWAY
+    )
+    provider_status = (
+        error.status_code if isinstance(error, ProviderResponseError) else None
+    )
+    logger.warning(
+        "AI provider request failed: provider=%s failure_type=%s api_status=%s provider_status=%s",
+        provider,
+        type(error).__name__,
+        status_code,
+        provider_status,
+    )
+
+    if status_code == status.HTTP_504_GATEWAY_TIMEOUT:
+        message = "The AI assistant took too long to respond. Please try again."
+    else:
+        message = "The AI assistant is temporarily unavailable. Please try again later."
+    return HTTPException(status_code=status_code, detail=message)
 
 def build_prompt(instruction: str, selectionText: str, documentText: str) -> str:
     return "\n".join([
@@ -52,7 +96,7 @@ def build_autocomplete_prompt(document_text: str) -> str:
     ])
 
 async def call_llm(prompt: str, max_tokens: int = 1024, temperature: float = 0.5) -> str:
-    # 1. Prefer Groq (primary)
+    groq_error = None
     if settings.GROQ_API_KEY:
         try:
             model = settings.AI_MODEL or DEFAULT_GROQ_MODEL
@@ -68,23 +112,16 @@ async def call_llm(prompt: str, max_tokens: int = 1024, temperature: float = 0.5
                 "max_tokens": max_tokens
             }
 
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=AI_PROVIDER_TIMEOUT_SECONDS) as client:
                 response = await client.post(url, headers=headers, json=payload)
-                if response.status_code != 200:
-                    raise Exception(f"Groq returned status {response.status_code}: {response.text}")
+                if response.is_error:
+                    raise ProviderResponseError(response.status_code)
 
                 data = response.json()
                 return data["choices"][0]["message"]["content"].strip()
-        except Exception as e:
-            print(f"[GROQ ERROR] {e}")
-            # Fall back to Gemini if configured, else raise
-            if not settings.GEMINI_API_KEY:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f"Groq generation failed: {str(e)}"
-                )
+        except Exception as error:
+            groq_error = _provider_http_exception("groq", error)
 
-    # 2. Fall back to Google Gemini (secondary)
     if settings.GEMINI_API_KEY:
         try:
             import google.generativeai as genai
@@ -97,25 +134,34 @@ async def call_llm(prompt: str, max_tokens: int = 1024, temperature: float = 0.5
                 max_output_tokens=max_tokens,
             )
 
-            response = await model.generate_content_async(
-                prompt,
-                generation_config=generation_config
+            response = await asyncio.wait_for(
+                model.generate_content_async(
+                    prompt,
+                    generation_config=generation_config,
+                ),
+                timeout=AI_PROVIDER_TIMEOUT_SECONDS,
             )
             return response.text.strip()
-        except Exception as e:
-            print(f"[GEMINI ERROR] {e}")
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gemini generation failed: {str(e)}"
-            )
+        except Exception as error:
+            raise _provider_http_exception("gemini", error) from None
 
-    # 3. Neither key is configured
+    if groq_error:
+        raise groq_error
+
     raise HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="AI assistant is not configured. Please add GROQ_API_KEY or GEMINI_API_KEY to your backend .env file."
+        detail="The AI assistant is not configured. Please contact your administrator."
     )
 
-@router.post("/command")
+
+@router.post(
+    "/command",
+    responses={
+        status.HTTP_502_BAD_GATEWAY: {"model": AIErrorResponse},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"model": AIErrorResponse},
+        status.HTTP_504_GATEWAY_TIMEOUT: {"model": AIErrorResponse},
+    },
+)
 async def ai_command(
     body: dict,
     current_user: User = Depends(get_current_user)
@@ -136,7 +182,15 @@ async def ai_command(
     model_used = settings.GEMINI_MODEL if settings.GEMINI_API_KEY else settings.AI_MODEL
     return {"output": output, "model": model_used}
 
-@router.post("/autocomplete")
+
+@router.post(
+    "/autocomplete",
+    responses={
+        status.HTTP_502_BAD_GATEWAY: {"model": AIErrorResponse},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"model": AIErrorResponse},
+        status.HTTP_504_GATEWAY_TIMEOUT: {"model": AIErrorResponse},
+    },
+)
 async def ai_autocomplete(
     body: dict,
     current_user: User = Depends(get_current_user)
