@@ -61,6 +61,8 @@ export default function DocumentPage() {
   const [title, setTitle] = useState('');
   const [editingTitle, setEditingTitle] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
+  const [commentsConnectionStatus, setCommentsConnectionStatus] =
+    useState<SyncStatus>('connecting');
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [showRevisions, setShowRevisions] = useState(false);
@@ -68,6 +70,7 @@ export default function DocumentPage() {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [showComments, setShowComments] = useState(false);
+  const [isCommentsSynced, setIsCommentsSynced] = useState(false);
   const [isCommentModalOpen, setIsCommentModalOpen] = useState(false);
   const [commentModalPos, setCommentModalPos] = useState({ top: 0, left: 0 });
   const [collaboration, setCollaboration] = useState<CollaborationState | null>(null);
@@ -170,9 +173,11 @@ export default function DocumentPage() {
 
     provider.on('status', ({ status }: { status: string }) => {
       setSyncStatus(status as SyncStatus);
+      setCommentsConnectionStatus(status as SyncStatus);
     });
     provider.on('sync', (isSynced: boolean) => {
       setSyncStatus(isSynced ? 'connected' : 'connecting');
+      setIsCommentsSynced(isSynced);
     });
 
     const persistence = new IndexeddbPersistence(docId, ydoc);
@@ -194,6 +199,8 @@ export default function DocumentPage() {
       setCollaboration(null);
       setOnlineUsers([]);
       setSyncStatus('disconnected');
+      setCommentsConnectionStatus('disconnected');
+      setIsCommentsSynced(false);
     };
   }, [docId, token, userId, userName, userColor]);
 
@@ -782,6 +789,9 @@ export default function DocumentPage() {
             editor={editor}
             onClose={() => setShowComments(false)}
             currentUserId={userId}
+            isSynced={isCommentsSynced}
+            syncStatus={commentsConnectionStatus}
+            onRetry={() => collaboration.provider.connect()}
           />
         )}
       </div>
