@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState, useRef, useCallback } from 'react';
+import { isAxiosError } from 'axios';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
-import { api, WS_URL } from '@/lib/api';
+import { api, WS_URL, type ApiErrorResponse } from '@/lib/api';
 import { useEditor, EditorContent } from '@tiptap/react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
@@ -431,16 +432,16 @@ export default function DocumentPage() {
         documentText,
       });
       return String(data?.output || '');
-    } catch (err: any) {
-      console.error('AI Command Error:', err);
-      const errorMsg = err.response?.data?.details || err.response?.data?.error || err.message || 'The AI was unable to fulfill this request.';
-      
-      // If it's a 502/503 (often Gemini quota or temporary outage)
-      if (err.response?.status >= 500) {
-        toast.error('The AI assistant is temporarily unavailable. Please try again in moments.');
-      } else {
-        toast.error(`AI Assistant: ${errorMsg}`);
-      }
+    } catch (err: unknown) {
+      const responseError = isAxiosError<ApiErrorResponse>(err)
+        ? err.response?.data?.error
+        : undefined;
+      const errorMessage = isAxiosError(err) && !err.response
+        ? 'Could not reach the AI assistant. Check your connection and try again.'
+        : typeof responseError === 'string'
+          ? responseError
+          : 'The AI assistant could not complete your request. Please try again.';
+      toast.error(`AI Assistant: ${errorMessage}`);
       return '';
     }
   }, [editor]);
